@@ -990,21 +990,23 @@ const MIRRORS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('medipass',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function kvGet(k){try{const db=await idb();return await new Promise(res=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}catch(e){return null}}
 async function kvSet(k,v){try{const db=await idb();await new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=res})}catch(e){}}
+let lastErrs=[];
 async function fetchRoads(bb,label){
+  lastErrs=[];
   const key=bb===NEIHU?'neihu-roads-v1':'roads:'+bb;
   const cached=await kvGet(key); if(cached) return cached;
   say(`正在下載${label}的道路資料，第一次需要數十秒，之後會存在瀏覽器裡…`);
-  const q=`[out:json][timeout:120];way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|trunk_link|primary_link|secondary_link|tertiary_link)$"](${bb});out body;>;out skel qt;`;
+  const q=`[out:json][timeout:90];way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|trunk_link|primary_link|secondary_link|tertiary_link)$"](${bb});out body;>;out skel qt;`;
   for(const [mi,url] of MIRRORS.entries()){
     try{
       say(`正在下載${label}的道路資料（連線 ${mi+1}/${MIRRORS.length}）…`);
-      const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),70000);
+      const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),100000);
       const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ac.signal});
       clearTimeout(tm);
-      if(!r.ok) continue;
+      if(!r.ok){lastErrs.push(new URL(url).host+'：HTTP '+r.status);continue}
       const d=await r.json();
       if(d.elements&&d.elements.length){await kvSet(key,d);return d}
-    }catch(e){}
+    }catch(e){lastErrs.push(new URL(url).host+'：'+(e.name==='AbortError'?'逾時':'連線被拒或被擋'))}
   }
   return null;
 }
@@ -1107,7 +1109,8 @@ async function loadArea(bb,label,o={}){
   try{
     let d=o.data||await fetchRoads(bb,label),local=false;
     if(!d){
-      if(bb!==NEIHU){say('連不上 OpenStreetMap 的道路資料服務（網路被擋或伺服器忙碌）。可以稍後再試，或用「匯入道路檔」載入事先存好的檔案');return}
+      if(bb!==NEIHU){say('連不上 OpenStreetMap 的道路資料服務（網路被擋或伺服器忙碌）。可以稍後再試，或用「匯入道路檔」載入事先存好的檔案');
+        $('hint').textContent='詳細原因　'+(lastErrs.join('；')||'無')+'。範圍越小越容易成功，可以先放大地圖到想用的街區再按「用目前畫面載入道路」。';return}
       d=JSON.parse(document.getElementById('roads').textContent);local=true;
     }
     say('正在整理道路資料…');
@@ -1153,7 +1156,7 @@ async function loadArea(bb,label,o={}){
   }finally{busy=false}
 }
 function loadView(c,hl,hw,label){
-  hl=Math.min(hl,.06);hw=Math.min(hw,.06);
+  hl=Math.min(hl,.03);hw=Math.min(hw,.03);
   const bb=[c.lat-hl,c.lng-hw,c.lat+hl,c.lng+hw].map(x=>x.toFixed(4)).join(',');
   loadArea(bb,label);
 }
@@ -1170,7 +1173,7 @@ async function findPlace(){
     if(!j.length) return say('找不到這個地點，換個關鍵字試試');
     const c=L.latLng(+j[0].lat,+j[0].lon);
     map.setView(c,14);
-    loadView(c,.04,.04,j[0].display_name.split(',')[0]);
+    loadView(c,.025,.025,j[0].display_name.split(',')[0]);
   }catch(e){say('搜尋失敗，請確認網路連線')}
 }
 $('areaFind').onclick=findPlace;
